@@ -33,6 +33,8 @@ PROJ = os.path.join(HDL, r"projects\pluto")
 BD = os.path.join(PROJ, "system_bd.tcl")
 SRC = r"F:\Ai\OrcSDR-FPGA\rtl\farrow_interp.v"
 DST = os.path.join(PROJ, "farrow_interp.v")
+SRC_EN = r"F:\Ai\OrcSDR-FPGA\rtl\clk_en_div.v"
+DST_EN = os.path.join(PROJ, "clk_en_div.v")
 MARK = "# ---- OrcSDR Farrow resampler insertion ----"
 BACKUP = BD + ".orcsdr-pristine"
 
@@ -49,9 +51,16 @@ PATCHED = """# ---- OrcSDR Farrow resampler insertion ----
 # is add_files'd here, because system_bd.tcl is sourced from inside adi_project_create
 # and the file is not in the fileset yet at that point.
 add_files -norecurse $ad_hdl_dir/projects/pluto/farrow_interp.v
+add_files -norecurse $ad_hdl_dir/projects/pluto/clk_en_div.v
 create_bd_cell -type module -reference farrow_interp rx_farrow
 ad_connect axi_ad9361/l_clk rx_farrow/clk
 ad_connect axi_ad9361/rst rx_farrow/rst
+# Clock enable every 4 l_clk cycles: 16 ns per operation instead of 4 ns. The resampler
+# closes timing at 100 MHz but not at l_clk 250 MHz, and it only needs about 16.2 MHz.
+create_bd_cell -type module -reference clk_en_div rx_en_div
+ad_connect axi_ad9361/l_clk rx_en_div/clk
+ad_connect axi_ad9361/rst rx_en_div/rst
+ad_connect rx_en_div/en rx_farrow/en
 # Sample side: both components of RX1 feed one block, since the interpolator needs I and Q
 # together and emits them in step.
 ad_connect axi_ad9361/adc_valid_i0 rx_farrow/in_valid
@@ -92,6 +101,14 @@ def main():
         sys.exit("original RX wiring not found verbatim -- aborting rather than guessing")
 
     shutil.copyfile(SRC, DST)
+    shutil.copyfile(SRC_EN, DST_EN)
+    # Append the multicycle constraints to the board constraint file. They must be
+    # unconditional: an .xdc silently drops constructs it does not accept, including "if".
+    cons = os.path.join(PROJ, "system_constr.xdc")
+    xdc = open(r"F:\Ai\OrcSDR-FPGA\rtl\farrow_constraints.xdc").read()
+    if "rx_farrow" not in open(cons).read():
+        with open(cons, "a") as fh:
+            fh.write("\n" + xdc + "\n")
     open(BD, "w").write(text.replace(ORIGINAL, PATCHED))
     print("copied %s -> %s" % (os.path.basename(SRC), os.path.basename(DST)))
     print("patched %s: 6 connections re-routed through rx_farrow" % os.path.basename(BD))

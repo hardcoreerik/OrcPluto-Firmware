@@ -68,3 +68,38 @@ the script's `--revert` (the regex revert is not byte-exact).
 (sha256 `47f8310…f7e0b`, matches the devkit pin), `BOOT.bin`, `uImage`, devicetree, rootfs.
 Flash backups of the device itself are in `F:\Ai\OrcSDR-data\pluto-backup\` and
 `C:\pluto-firmware-backup\`, hashes verified against the device.
+
+## Integration: how the resampler reaches `l_clk` (added round 32)
+
+The kernel closes timing at **100 MHz** (WNS +3.282 ns, zero failing endpoints, 164 LUT /
+581 FF / 11 DSP). It does *not* need the board's 250 MHz `l_clk`: it emits at most one output
+per clock and must produce 16.143 MS/s, so ~16.2 MHz is the real requirement.
+
+At 100 MHz that is 16 clocks per 6.25 MS/s input sample to produce the 2.58 outputs each
+sample needs — six times margin.
+
+### The integration pattern: clock enable, not a clock domain
+
+Do **not** build an asynchronous FIFO. Run the kernel on `l_clk` itself and gate its registers
+with a **clock enable** that pulses every N cycles:
+
+```
+assign en = (div_count == 0);        // N = 4 or 5
+always @(posedge l_clk) if (en) div_count <= N-1; else div_count <= div_count - 1;
+```
+
+With `N = 4` the logic has 4 x 4.000 ns = 16 ns to settle instead of 4 ns, and the measured
+critical path (about 5.2 ns, since 100 MHz closed with 10 ns) fits with large margin. This is a
+multi-cycle path, and it needs no CDC, no FIFO and no second clock.
+
+The waveform plumbing is then trivial: `adc_valid_i0` becomes the kernel's `in_valid`, and
+`out_valid` drives `rx_fir_decimator/valid_in_0|1` exactly as `apply_farrow.py` already wires.
+
+### Why this matters
+
+Four rounds were spent trying to close 250 MHz by making the logic shallower: -16.744 ns
+improved to -1.058 ns across five attempts, and never closed. The last nanosecond dissolved
+when the question changed from "how do I make this faster?" to "what clock does this actually
+need?". 250 MHz was inherited from the bus, not from the arithmetic.
+
+Recorded so it is not relearned.

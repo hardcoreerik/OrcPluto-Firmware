@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     // Drive the RTL with the same schedule.
     Vfarrow_interp *dut = new Vfarrow_interp;
     std::vector<long> got_i, got_q;
-    dut->rst = 1; dut->in_valid = 0; dut->clk = 0; dut->eval();
+    dut->rst = 1; dut->in_valid = 0; dut->en = 1; dut->clk = 0; dut->eval();
     for (int c = 0; c < 2; c++) { dut->clk = !dut->clk; dut->eval(); }
     dut->rst = 0;
 
